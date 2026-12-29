@@ -1,12 +1,16 @@
 name: Traffic check
 
+# Each run starts the next one, which pauses and then checks, so there is a check
+# about every 30 minutes. GitHub's own schedule was too unreliable for this: it can
+# start runs hours late or never. restart.yml starts the runs again if they stop.
+# To stop the checks: Actions > Traffic check > ... > Disable workflow.
 on:
-  schedule:
-    # A check every 30 minutes. GitHub runs these late, or skips them, when it is
-    # busy, so every other one is a spare: it stops straight away if the last check
-    # finished less than 15 minutes ago.
-    - cron: "7,22,37,52 * * * *"
-  workflow_dispatch:        # the "Run workflow" button
+  workflow_dispatch:
+    inputs:
+      pause:
+        description: Pause before checking
+        type: boolean
+        default: false
 
 concurrency:
   group: traffic-check
@@ -15,38 +19,34 @@ permissions:
   contents: read
 
 jobs:
+  pause:
+    if: inputs.pause
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: pause           # its wait timer, in Settings > Environments, is the pause
+      deployment: false
+    steps:
+      - run: echo "The pause is over."
+
   check:
+    needs: pause
+    if: ${{ !cancelled() && needs.pause.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: write       # to save the results in this repository
-    outputs:
-      needed: ${{ steps.due.outputs.needed }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.ref_name }}   # the newest results, even if this run had to wait
 
-      - name: See if a check is due
-        id: due
-        run: |
-          last=$(tail -n 1 output/checks.csv | cut -d , -f 1)
-          minutes=$(( ($(date +%s) - $(date -d "$last +0530" +%s)) / 60 ))
-          echo "The last check finished at $last IST, $minutes minutes ago."
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$minutes" -lt 15 ]; then
-            echo "needed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "needed=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Watch Delhi's buses for 10 minutes
-        if: steps.due.outputs.needed == 'true'
         env:
           DELHI_KEY: ${{ secrets.DELHI_KEY }}
         run: python3 bus_jams.py
 
       - name: Save the results
-        if: steps.due.outputs.needed == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -56,7 +56,6 @@ jobs:
           git push --quiet
 
       - name: Save the road speeds
-        if: steps.due.outputs.needed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,20 +66,18 @@ jobs:
           gh release upload "speeds-$week" output/speeds/*.csv.gz
 
       - name: Prepare the map
-        if: steps.due.outputs.needed == 'true'
         run: |
           mkdir -p site/output
           cp map.html site/index.html
           cp output/map_data.js site/output/
           cp CREDITS.txt site/
       - uses: actions/upload-pages-artifact@v5
-        if: steps.due.outputs.needed == 'true'
         with:
           path: site
 
   publish:
     needs: check
-    if: needs.check.outputs.needed == 'true'
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -92,3 +89,29 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v5
+
+  next:
+    needs: [check, publish]
+    if: ${{ !cancelled() }}   # also after a failed check, but not after someone cancels
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write        # to start the next run
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Start the next run
+        run: |
+          # Without a pause the checks would run back to back, so stop instead.
+          minutes=$(gh api "repos/$GH_REPO/environments/pause" \
+            --jq '[.protection_rules[] | select(.type == "wait_timer") | .wait_timer] | add // 0')
+          if [ "$minutes" -lt 10 ]; then
+            echo "::error::The 'pause' environment needs a wait timer of at least 10 minutes."
+            exit 1
+          fi
+          for try in 1 2 3 4 5; do
+            gh workflow run hourly.yml --ref "$GITHUB_REF_NAME" -f pause=true && exit 0
+            sleep 30
+          done
+          exit 1
