@@ -2,6 +2,8 @@ Show these credits anywhere you publish the jam list or an app built on it:
 
 Bus positions: Delhi Transport Stack, Transport Department, GNCTD (delhi.transportstack.in).
   The jams are calculated from the bus positions; they are not an official product.
-Roads and area names, including roads.json: © OpenStreetMap contributors
+Roads and place names, including roads.json and web/places.json: © OpenStreetMap contributors
   (openstreetmap.org/copyright), under the Open Database License.
-Map background: OpenFreeMap (openfreemap.org), © OpenMapTiles (openmaptiles.org). map.html already shows this.
+Map background: OpenFreeMap (openfreemap.org), © OpenMapTiles (openmaptiles.org).
+Routes: OSRM (project-osrm.org) by FOSSGIS (routing.openstreetmap.de).
+The website already shows these.

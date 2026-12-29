@@ -6,7 +6,7 @@ delhi_key.txt
 # Only the results the online check builds on are kept here.
 output/*
 !output/checks.csv
-!output/history.csv
+!output/history/
 
 site/
 __pycache__/

@@ -6,9 +6,9 @@ several buses are crawling.
 
 Data: Delhi Transport Stack (live bus positions), OpenStreetMap (roads.json).
 Settings: config.json. Key: delhi_key.txt, or DELHI_KEY in the environment.
-Output: output/latest.csv (this check), output/history.csv (every check),
+Output: output/latest.csv (this check), output/history/ (every jam, one file a day),
         output/checks.csv (one line a check), output/speeds/ (the speed measured
-        on every piece of road, for later analysis) and map.html's data.
+        on every piece of road, for later analysis) and output/map/ (the website's data).
 """
 import csv
 import gzip
@@ -45,6 +45,7 @@ MIN_JAM_M = 150                # shorter than this is usually a bus stop or a si
 COLUMNS = ["time_ist", "road", "area", "heading", "speed_kmh", "length_m",
            "minutes_to_cross", "buses", "lat", "lng", "start_lat", "start_lng",
            "end_lat", "end_lng", "near_bus_station"]
+HISTORY_COLUMNS = COLUMNS + ["spot", "path"]     # bus_map.py fills these two in
 
 
 class JamError(Exception):
@@ -434,10 +435,14 @@ def save(output, rows):
         writer.writeheader()
         writer.writerows(rows)
     os.replace(temp, output / "latest.csv")
-    history = output / "history.csv"
+    if not rows:
+        return
+    # One file a day, because GitHub refuses files over 100 MB.
+    history = output / "history" / f"{rows[0]['time_ist'][:10]}.csv"
+    history.parent.mkdir(exist_ok=True)
     is_new = not history.exists()
     with history.open("a", encoding="utf-8-sig" if is_new else "utf-8", newline="") as f:
-        writer = csv.DictWriter(f, COLUMNS)
+        writer = csv.DictWriter(f, HISTORY_COLUMNS, restval="")
         if is_new:
             writer.writeheader()
         writer.writerows(rows)
@@ -473,12 +478,12 @@ def load_roads(folder):
 
 
 def update_map(output, roads):
-    """Refresh map.html's data. A problem here must never lose a finished check."""
+    """Refresh the website's data. A problem here must never lose a finished check."""
     try:
         import bus_map
         bus_map.write_map(output, roads)
     except Exception as e:
-        say(f"The jams were saved, but the map wasn't updated ({type(e).__name__}: {e}).")
+        say(f"The jams were saved, but the website's data wasn't updated ({type(e).__name__}: {e}).")
 
 
 def run(folder=FOLDER):

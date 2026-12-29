@@ -1,4 +1,4 @@
-"""Tests for bus_map.py: turning many checks into bottlenecks by time of day."""
+"""Tests for bus_map.py: turning many checks into the website's data."""
 import csv
 import json
 import tempfile
@@ -32,74 +32,138 @@ def row(time, north, road="Ring Road", heading="N", minutes=3, length=200, east=
                                  *points[0], *points[1], *points[2], "no"]))
 
 
+def save(output, rows, checks=()):
+    (output / "history").mkdir(exist_ok=True)
+    for date in sorted({r["time_ist"][:10] for r in rows}):
+        with (output / "history" / f"{date}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, bj.HISTORY_COLUMNS, restval="")
+            writer.writeheader()
+            writer.writerows(r for r in rows if r["time_ist"].startswith(date))
+    with (output / "checks.csv").open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, ["time_ist", "buses_seen", "pieces_measured", "jams"])
+        writer.writeheader()
+        writer.writerows(checks)
+
+
+def load(output):
+    data = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in (output / "map").glob("**/*.json")}
+    for spot in data["spots"]:
+        spot[-1] = decode(spot[-1])
+    return data
+
+
 def build(rows, checks=()):
     with tempfile.TemporaryDirectory() as temp:
-        output = Path(temp)
-        for name, columns, lines in [
-                ("history.csv", bj.COLUMNS, rows),
-                ("checks.csv", ["time_ist", "buses_seen", "pieces_measured", "jams"], checks)]:
-            with (output / name).open("w", encoding="utf-8-sig", newline="") as f:
-                writer = csv.DictWriter(f, columns)
-                writer.writeheader()
-                writer.writerows(lines)
-        bm.write_map(output, ROADS)
-        text = (output / "map_data.js").read_text(encoding="utf-8")
-    return json.loads(text.removeprefix("window.JAM_DATA=").removesuffix(";\n"))
+        save(Path(temp), rows, checks)
+        bm.write_map(Path(temp), ROADS)
+        return load(Path(temp))
+
+
+def decode(text):
+    """The reverse of bm.encode, as [lng, lat] points."""
+    numbers, n, shift = [], 0, 0
+    for c in text:
+        n |= (ord(c) - 63 & 31) << shift
+        shift += 5
+        if ord(c) - 63 < 32:
+            numbers.append(~(n >> 1) if n & 1 else n >> 1)
+            n = shift = 0
+    line, lat, lng = [], 0, 0
+    for a, b in zip(numbers[::2], numbers[1::2]):
+        lat, lng = lat + a, lng + b
+        line.append([lng / 1e5, lat / 1e5])
+    return line
 
 
 def check(time, buses=100):
     return {"time_ist": time, "buses_seen": buses, "pieces_measured": 1, "jams": 0}
 
 
+THURSDAY, FRIDAY = 3, 4                        # 1 and 2 January 2026
+
+
 class MapTests(unittest.TestCase):
-    def test_counts_how_often_a_spot_is_jammed_at_each_hour(self):
-        data = build([row("2026-01-01 18:10", 300, minutes=2), row("2026-01-02 18:10", 380, minutes=6),
-                      row("2026-01-02 09:10", 320)],
-                     [check(f"2026-01-0{d} 18:10") for d in (1, 2, 3)])
-        evening, morning = data["hours"][18], data["hours"][9]
-        self.assertEqual((evening["checks"], evening["days"], evening["jams"]), (3, 3, .7))
-        self.assertEqual([(s["hits"], s["minutes"]) for s in evening["spots"]], [(2, 4)])
-        self.assertEqual(evening["spots"][0]["spot"], morning["spots"][0]["spot"])
-        self.assertIsNone(data["hours"][12])
+    def test_counts_how_often_a_spot_is_jammed_at_each_hour_of_the_week(self):
+        data = build([row("2026-01-01 18:10", 300, minutes=2), row("2026-01-08 18:10", 380, minutes=6),
+                      row("2026-01-02 18:10", 320)],
+                     [check(f"2026-01-{d} 18:10") for d in ("01", "08", "15")])
+        thursday, friday = data["week"][THURSDAY][18], data["week"][FRIDAY][18]
+        self.assertEqual((thursday["checks"], thursday["days"], thursday["jams"]), (3, 3, .7))
+        self.assertEqual(thursday["spots"], [[0, 2, 2, 4, 4]])       # spot, hits, days, minutes, km/h
+        self.assertEqual(friday["spots"][0][0], 0)                   # the same spot
+        self.assertIsNone(data["week"][THURSDAY][12])
+        self.assertIsNone(data["week"][0][18])
 
     def test_two_checks_in_one_hour_are_one_day(self):
         rows = [row(f"2026-01-01 18:{minute}", 300) for minute in (17, 47)]
-        spot = build(rows)["hours"][18]["spots"][0]
-        self.assertEqual((spot["hits"], spot["days"]), (2, 1))
-        spot = build(rows + [row("2026-01-02 18:17", 300)])["hours"][18]["spots"][0]
-        self.assertEqual((spot["hits"], spot["days"]), (3, 2))
+        self.assertEqual(build(rows)["week"][THURSDAY][18]["spots"][0][1:3], [2, 1])
+        rows.append(row("2026-01-08 18:17", 300))
+        self.assertEqual(build(rows)["week"][THURSDAY][18]["spots"][0][1:3], [3, 2])
 
     def test_a_check_with_no_jams_still_counts(self):
         data = build([], [check("2026-01-01 03:10", 40)])
-        self.assertEqual((data["hours"][3]["checks"], data["hours"][3]["spots"]), (1, []))
-        self.assertEqual((data["latest"]["buses"], data["latest"]["spots"]), (40, []))
+        self.assertEqual(data["week"][THURSDAY][3], {"checks": 1, "days": 1, "jams": 0, "spots": []})
+        self.assertEqual(data["2026-01-01"], [{"time": "03:10", "buses": 40, "jams": []}])
+        self.assertEqual(data["index"], {"checks": 1, "days": [["2026-01-01", 1, 0]]})
 
     def test_no_checks_at_all(self):
         data = build([])
-        self.assertEqual((data["checks"], data["latest"], data["hours"]), (0, None, [None] * 24))
+        self.assertEqual((data["index"], data["spots"]), ({"checks": 0, "days": []}, []))
+        self.assertEqual(data["week"], [[None] * 24] * 7)
 
     def test_different_places_stay_apart(self):
         day1, day2 = "2026-01-01 18:10", "2026-01-02 18:10"
         for other in (row(day2, 700), row(day2, 300, heading="S"), row(day2, 300, road="Service Lane")):
-            self.assertEqual(len(build([row(day1, 300), other])["hours"][18]["spots"]), 2)
+            self.assertEqual(len(build([row(day1, 300), other])["spots"]), 2)
         # Two jams in one check are two spots, however close.
-        self.assertEqual(len(build([row(day1, 300), row(day1, 500)])["hours"][18]["spots"]), 2)
+        self.assertEqual(len(build([row(day1, 300), row(day1, 500)])["spots"]), 2)
 
     def test_frequent_jams_rank_above_a_long_one_off(self):
-        rows = [row(f"2026-01-0{d} 18:10", 300, minutes=4) for d in range(1, 6)]
+        rows = [row(f"2026-01-{d:02} 18:10", 300, minutes=4) for d in range(1, 30, 7)]
         rows.append(row("2026-01-01 18:10", 900, minutes=15))
-        self.assertEqual([s["hits"] for s in build(rows)["hours"][18]["spots"]], [5, 1])
+        self.assertEqual([s[1] for s in build(rows)["week"][THURSDAY][18]["spots"]], [5, 1])
 
     def test_rare_spots_are_dropped_once_there_is_plenty_of_data(self):
-        rows = [row(f"2026-01-{d:02} 18:10", 300) for d in range(1, 13)]
-        rows.append(row("2026-01-01 18:10", 900))
-        self.assertEqual([s["hits"] for s in build(rows)["hours"][18]["spots"]], [12])
+        rows = [row(f"2026-01-01 18:{m:02}", 300) for m in range(12)]
+        rows.append(row("2026-01-01 18:00", 900))
+        self.assertEqual([s[1] for s in build(rows)["week"][THURSDAY][18]["spots"]], [12])
 
-    def test_latest_is_the_last_check_only(self):
+    def test_a_day_lists_each_check_with_its_worst_jam_first(self):
         data = build([row("2026-01-02 09:10", 300, minutes=2), row("2026-01-02 09:10", 900, minutes=9),
-                      row("2026-01-01 18:10", 300)])
-        self.assertEqual(data["latest"]["time"], "2026-01-02 09:10")
-        self.assertEqual([s["minutes"] for s in data["latest"]["spots"]], [9, 2])
+                      row("2026-01-02 08:40", 300)])
+        self.assertEqual([c["time"] for c in data["2026-01-02"]], ["08:40", "09:10"])
+        self.assertEqual([j[:5] for j in data["2026-01-02"][1]["jams"]],
+                         [[1, 9, 4, 200, 5], [0, 2, 4, 200, 5]])
+
+    def test_a_jam_of_typical_length_stands_for_the_spot(self):
+        rows = [row(f"2026-01-0{d} 18:10", 500, length=metres) for d, metres in ((1, 200), (2, 400), (3, 900))]
+        (_, south), (_, north) = build(rows)["spots"][0][-1]
+        self.assertAlmostEqual((north - south) / N, 400, delta=3)
+
+    def test_adding_a_check_gives_the_same_result_as_starting_again(self):
+        first = [row("2026-01-01 18:10", 300), row("2026-01-01 18:10", 700)]
+        second = [row("2026-01-01 18:40", 690), row("2026-01-02 18:40", 290), row("2026-01-02 18:40", 950, heading="S")]
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            save(output, first)
+            bm.write_map(output, ROADS)
+            bj.save(output, second[:1])            # as the next checks would
+            bj.save(output, second[1:])
+            bm.write_map(output, ROADS)
+            before = {f: f.read_bytes() for f in (output / "history").iterdir()}
+            bm.write_map(output, ROADS)            # nothing new, so nothing is rewritten
+            self.assertEqual(before, {f: f.read_bytes() for f in (output / "history").iterdir()})
+            self.assertEqual(load(output), build(first + second))
+
+
+class EncodeTests(unittest.TestCase):
+    def test_matches_the_published_example(self):
+        self.assertEqual(bm.encode([[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]),
+                         "_p~iF~ps|U_ulLnnqC_mqNvxq`@")
+
+    def test_can_be_read_back(self):
+        line = [[77.20012, 28.60001], [77.19999, 28.61], [77.2, 28.6]]
+        self.assertEqual(decode(bm.encode(line)), line)
 
 
 class TraceTests(unittest.TestCase):

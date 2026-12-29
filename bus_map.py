@@ -1,26 +1,75 @@
 #!/usr/bin/env python3
-"""Turn every check so far into the data behind map.html.
+"""Turn every check so far into the data behind the website.
 
-Reads output/history.csv and output/checks.csv, works out which spots are jammed
-at each hour of the day, and writes output/map_data.js.
+Reads output/history/ and output/checks.csv, gives jams at the same place the
+same spot number, and writes output/map/:
+  index.json      the days checked so far
+  days/DATE.json  every check on one date, with its jams
+  week.json       which spots are jammed at each hour of each day of the week
+  spots.json      where each spot is
 Runs by itself after each check. To run it by hand: python3 bus_map.py
 """
 import csv
 import json
 import math
 import os
+import shutil
 from collections import defaultdict
+from datetime import date as Date
 from pathlib import Path
 from statistics import mean, median
 
 import bus_jams as bj
 
 SAME_SPOT_M = 300     # jams this close, on one road going one way, are the same spot
-RARE_AFTER = 10       # once an hour has this many checks, leave out spots...
+RARE_AFTER = 10       # once an hour of the week has this many checks, leave out spots...
 RARE_SHARE = 0.1      # ...that were jammed in fewer than this share of them
 STEP_M = 20           # jams are traced along their road in steps this long
 TRACE_M = 60          # how far from the road a traced point may be
 HEADINGS = {name: i * 45 for i, name in enumerate(["N", "NE", "E", "SE", "S", "SW", "W", "NW"])}
+COMPASS = list(HEADINGS)
+
+
+class Spots:
+    """Every place that has been jammed. A spot's number is its place in the list."""
+
+    def __init__(self):
+        self.all = []                          # (road, area, heading, station, middle)
+        self.by_road = defaultdict(list)       # road -> [number]
+
+    def add(self, number, row):
+        while len(self.all) <= number:
+            self.all.append(None)
+        if self.all[number] is None:
+            self.all[number] = (row["road"], row["area"], row["heading"],
+                                row["near_bus_station"] == "yes", point(row))
+            self.by_road[row["road"]].append(number)
+
+    def place(self, rows):
+        """Number the jams of one check that don't have a spot yet."""
+        waiting = [r for r in rows if r["spot"] == ""]
+        taken = {int(r["spot"]) for r in rows if r["spot"] != ""}
+        pairs = []
+        for i, row in enumerate(waiting):
+            for number in self.by_road[row["road"]]:
+                _, _, heading, _, middle = self.all[number]
+                away = bj.distance(point(row), middle)
+                turn = bj.angle_between(HEADINGS[row["heading"]], HEADINGS[heading])
+                if away <= SAME_SPOT_M and turn <= 45:
+                    pairs.append((away, i, number))
+        # Closest pairs first. Two jams in one check are never the same spot.
+        placed = {}
+        for _, i, number in sorted(pairs):
+            if i not in placed and number not in taken:
+                placed[i] = number
+                taken.add(number)
+        for i, row in enumerate(waiting):
+            row["spot"] = placed.get(i, len(self.all))
+            self.add(row["spot"], row)
+
+
+def point(row, which=""):
+    return float(row[which + "lat"]), float(row[which + "lng"])
 
 
 def read_csv(path):
@@ -30,45 +79,43 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
-def read_checks(output):
-    """Return {time: {"buses": count or None, "jams": [...]}}, oldest first."""
-    checks = {r["time_ist"]: {"buses": int(r["buses_seen"]), "jams": []}
-              for r in read_csv(output / "checks.csv")}
-    for r in read_csv(output / "history.csv"):
-        jam = {"day": r["time_ist"][:10], "road": r["road"], "area": r["area"], "heading": r["heading"],
-               "kmh": float(r["speed_kmh"]), "metres": int(r["length_m"]),
-               "minutes": float(r["minutes_to_cross"]), "buses": int(r["buses"]),
-               "station": r["near_bus_station"] == "yes"}
-        for name in ("start", "middle", "end"):
-            prefix = "" if name == "middle" else name + "_"
-            jam[name] = float(r[prefix + "lat"]), float(r[prefix + "lng"])
-        checks.setdefault(r["time_ist"], {"buses": None, "jams": []})["jams"].append(jam)
-    return dict(sorted(checks.items()))
+def read_day(path, spots, roads):
+    """One day's jams as {time: [row]}, numbering and tracing any that are new."""
+    rows, checks = read_csv(path), defaultdict(list)
+    for row in rows:
+        checks[row["time_ist"]].append(row)
+        if row["spot"] != "":
+            spots.add(int(row["spot"]), row)
+    new = [r for r in rows if r["spot"] == ""]
+    for time in sorted({r["time_ist"] for r in new}):
+        spots.place(checks[time])
+    for row in new:
+        row["path"] = encode(trace({"road": row["road"], "start": point(row, "start_"),
+                                    "middle": point(row), "end": point(row, "end_")}, roads))
+    if new:
+        temp = path.with_suffix(".tmp")
+        with temp.open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, bj.HISTORY_COLUMNS)
+            writer.writeheader()
+            writer.writerows(rows)
+        os.replace(temp, path)
+    return checks
 
 
-def number_spots(checks):
-    """Give jams at the same place in different checks the same spot number."""
-    spots, total = defaultdict(list), 0       # road -> [(number, middle, heading)]
-    for check in checks.values():
-        pairs = []
-        for i, jam in enumerate(check["jams"]):
-            for number, middle, heading in spots[jam["road"]]:
-                away = bj.distance(jam["middle"], middle)
-                turn = bj.angle_between(HEADINGS[jam["heading"]], HEADINGS[heading])
-                if away <= SAME_SPOT_M and turn <= 45:
-                    pairs.append((away, i, number))
-        # Closest pairs first. Two jams in one check are never the same spot.
-        placed, taken = {}, set()
-        for _, i, number in sorted(pairs):
-            if i not in placed and number not in taken:
-                placed[i] = number
-                taken.add(number)
-        for i, jam in enumerate(check["jams"]):
-            if i not in placed:
-                placed[i] = total
-                spots[jam["road"]].append((total, jam["middle"], jam["heading"]))
-                total += 1
-            jam["spot"] = placed[i]
+def encode(line):
+    """A line of [lng, lat] points as short text (Google's polyline format)."""
+    text, last = [], (0, 0)
+    for lng, lat in line:
+        now = round(lat * 1e5), round(lng * 1e5)
+        for a, b in zip(now, last):
+            n = (a - b) << 1
+            n = ~n if n < 0 else n
+            while n >= 32:
+                text.append(chr((32 | n & 31) + 63))
+                n >>= 5
+            text.append(chr(n + 63))
+        last = now
+    return "".join(text)
 
 
 def trace(jam, roads):
@@ -114,64 +161,75 @@ def is_straight(a, b, c):
     return abs(across) / math.dist(a, c) < 1
 
 
-def describe(jams, roads):
-    """One spot, summed up over the checks that found it jammed."""
-    length = median(j["metres"] for j in jams)
-    typical = min(jams, key=lambda j: abs(j["metres"] - length))
-    return {"spot": typical["spot"], "road": typical["road"], "area": typical["area"],
-            "heading": typical["heading"], "station": typical["station"],
-            "minutes": round(median(j["minutes"] for j in jams), 1),
-            "kmh": round(median(j["kmh"] for j in jams), 1), "metres": round(length),
-            "buses": round(median(j["buses"] for j in jams)), "hits": len(jams),
-            "days": len({j["day"] for j in jams}),
-            "lat": typical["middle"][0], "lng": typical["middle"][1],
-            "path": trace(typical, roads)}
+class Week:
+    """What was found at each hour of each day of the week."""
 
+    def __init__(self):
+        self.checks = defaultdict(list)        # (weekday, hour) -> [(date, jams found)]
+        self.jams = defaultdict(lambda: defaultdict(list))   # same -> spot -> [(date, minutes, kmh)]
 
-def summarise(checks, roads):
-    number_spots(checks)
-    by_hour = defaultdict(list)
-    for time, check in checks.items():
-        by_hour[int(time[11:13])].append((time[:10], check))
+    def add(self, time, rows):
+        date, hour = time[:10], int(time[11:13])
+        cell = Date.fromisoformat(date).weekday(), hour
+        self.checks[cell].append((date, len(rows)))
+        for r in rows:
+            self.jams[cell][int(r["spot"])].append(
+                (date, float(r["minutes_to_cross"]), float(r["speed_kmh"])))
 
-    hours = []
-    for hour in range(24):
-        found = by_hour.get(hour)
-        if not found:
-            hours.append(None)
-            continue
-        spots = defaultdict(list)
-        for _, check in found:
-            for jam in check["jams"]:
-                spots[jam["spot"]].append(jam)
-        least = RARE_SHARE * len(found) if len(found) >= RARE_AFTER else 0
-        rows = [describe(jams, roads) for jams in spots.values() if len(jams) >= least]
-        buses = [c["buses"] for _, c in found if c["buses"] is not None]
-        hours.append({"checks": len(found), "days": len({day for day, _ in found}),
-                      "buses": round(mean(buses)) if buses else None,
-                      "jams": round(mean(len(c["jams"]) for _, c in found), 1),
-                      # Jammed often and slow to cross comes first.
-                      "spots": sorted(rows, key=lambda r: -r["hits"] * r["minutes"])})
-
-    latest = None
-    if checks:
-        time, check = list(checks.items())[-1]
-        rows = [describe([jam], roads) for jam in check["jams"]]
-        latest = {"time": time, "buses": check["buses"],
-                  "spots": sorted(rows, key=lambda r: -r["minutes"])}
-    return {"checks": len(checks), "days": len({t[:10] for t in checks}),
-            "latest": latest, "hours": hours}
+    def cell(self, weekday, hour):
+        checks = self.checks.get((weekday, hour))
+        if not checks:
+            return None
+        least = RARE_SHARE * len(checks) if len(checks) >= RARE_AFTER else 0
+        spots = [[spot, len(jams), len({date for date, _, _ in jams}),
+                  round(median(m for _, m, _ in jams), 1), round(median(k for _, _, k in jams), 1)]
+                 for spot, jams in self.jams[weekday, hour].items() if len(jams) >= least]
+        return {"checks": len(checks), "days": len({date for date, _ in checks}),
+                "jams": round(mean(n for _, n in checks), 1),
+                "spots": sorted(spots, key=lambda s: -s[1] * s[3])}   # often and slow comes first
 
 
 def write_map(output, roads):
-    data = summarise(read_checks(output), roads)
-    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-    temp = output / "map_data.tmp"
-    temp.write_text(f"window.JAM_DATA={text};\n", encoding="utf-8")
-    os.replace(temp, output / "map_data.js")
-    return data
+    checks = defaultdict(dict)                 # date -> {time: buses seen}
+    for r in read_csv(output / "checks.csv"):
+        checks[r["time_ist"][:10]][r["time_ist"]] = int(r["buses_seen"])
+    history = {p.stem: p for p in (output / "history").glob("*.csv")}
+
+    temp, folder = output / "map.tmp", output / "map"
+    shutil.rmtree(temp, ignore_errors=True)
+    (temp / "days").mkdir(parents=True)
+
+    def write(name, data):
+        (temp / name).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+                                 encoding="utf-8")
+
+    spots, week, days, shapes = Spots(), Week(), [], defaultdict(list)
+    for date in sorted(checks.keys() | history.keys()):
+        found = read_day(history[date], spots, roads) if date in history else {}
+        day = []
+        for time in sorted(checks[date].keys() | found.keys()):
+            rows = sorted(found.get(time, []), key=lambda r: -float(r["minutes_to_cross"]))
+            week.add(time, rows)
+            for r in rows:
+                shapes[int(r["spot"])].append((int(r["length_m"]), r["path"]))
+            day.append({"time": time[11:], "buses": checks[date].get(time), "jams": [
+                [int(r["spot"]), float(r["minutes_to_cross"]), float(r["speed_kmh"]),
+                 int(r["length_m"]), int(r["buses"]), r["path"]] for r in rows]})
+        write(f"days/{date}.json", day)
+        days.append([date, len(day), round(mean(len(c["jams"]) for c in day), 1)])
+
+    def shape(number):                         # a jam of typical length stands for the spot
+        lengths = sorted(shapes[number])
+        return lengths[len(lengths) // 2][1]
+
+    write("index.json", {"checks": sum(d[1] for d in days), "days": days})
+    write("spots.json", [spot and [spot[0], spot[1], COMPASS.index(spot[2]), int(spot[3]), *spot[4], shape(i)]
+                         for i, spot in enumerate(spots.all)])
+    write("week.json", [[week.cell(weekday, hour) for hour in range(24)] for weekday in range(7)])
+    shutil.rmtree(folder, ignore_errors=True)
+    os.replace(temp, folder)
 
 
 if __name__ == "__main__":
     write_map(bj.FOLDER / "output", bj.load_roads(bj.FOLDER))
-    print("The map is up to date.")
+    print("The map's data is up to date.")

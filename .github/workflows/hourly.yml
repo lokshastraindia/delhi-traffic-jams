@@ -50,7 +50,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add output/checks.csv output/history.csv
+          git add output/checks.csv output/history
           git commit --quiet -m "Check at $(tail -n 1 output/checks.csv | cut -d , -f 1) IST"
           git pull --quiet --rebase
           git push --quiet
@@ -65,11 +65,10 @@ jobs:
             gh release create "speeds-$week" --title "Road speeds, week $week" --notes-file CREDITS.txt
           gh release upload "speeds-$week" output/speeds/*.csv.gz
 
-      - name: Prepare the map
+      - name: Prepare the website
         run: |
-          mkdir -p site/output
-          cp map.html site/index.html
-          cp output/map_data.js site/output/
+          cp -r web site
+          cp -r output/map site/data
           cp CREDITS.txt site/
       - uses: actions/upload-pages-artifact@v5
         with:

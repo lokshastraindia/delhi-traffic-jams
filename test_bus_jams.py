@@ -224,9 +224,11 @@ class RunTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             for _ in range(2):
                 bj.save(Path(temp), rows)
-            count = [len((Path(temp) / f).read_text("utf-8-sig").splitlines()) - 1
-                     for f in ("latest.csv", "history.csv")]
-        self.assertEqual(count, [1, 2])
+            bj.save(Path(temp), [])               # a check that found no jams
+            history = Path(temp) / "history" / f"{rows[0]['time_ist'][:10]}.csv"
+            count = [len(f.read_text("utf-8-sig").splitlines()) - 1
+                     for f in (Path(temp) / "latest.csv", history)]
+        self.assertEqual(count, [0, 2])
 
 
 if __name__ == "__main__":

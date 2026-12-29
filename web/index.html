@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delhi traffic jams, by Lok Shastra India</title>
+<meta name="description" content="See where Delhi is jammed right now, on a past date, or at any hour of any day of the week. Check your own route.">
+<meta name="theme-color" content="#f9f7dc">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23f9f7dc'/%3E%3Ccircle cx='27' cy='27' r='16' fill='%23e4594e' stroke='%23353535' stroke-width='6'/%3E%3Cpath d='M42 42l11 11' stroke='%23353535' stroke-width='9' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&family=Yatra+One&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="panel" id="panel">
+  <header class="masthead">
+    <img src="logo.svg#svgView(viewBox(88,92,352,304))" width="125" height="108" alt="Lok Shastra India">
+    <div>
+      <h1>Delhi traffic jams</h1>
+      <p>Made by Lok Shastra India</p>
+    </div>
+  </header>
+
+  <nav class="modes" id="modes" aria-label="What to show">
+    <button data-mode="now">Right now</button>
+    <button data-mode="date">Past date</button>
+    <button data-mode="week">Any weekday</button>
+  </nav>
+
+  <section class="answer" aria-live="polite">
+    <h2 id="answer"></h2>
+    <p id="when"></p>
+    <p id="basis" class="basis"></p>
+  </section>
+
+  <section class="picker" id="picker"></section>
+
+  <form class="route" id="route" autocomplete="off">
+    <h3>Check your route</h3>
+    <div class="ends">
+      <div class="end">
+        <label for="from">From</label>
+        <input id="from" type="text" role="combobox" aria-expanded="false" aria-controls="from-list" aria-autocomplete="list"
+               placeholder="Home, metro station, area" spellcheck="false">
+        <ul class="places" id="from-list" role="listbox" hidden></ul>
+      </div>
+      <div class="end">
+        <label for="to">To</label>
+        <input id="to" type="text" role="combobox" aria-expanded="false" aria-controls="to-list" aria-autocomplete="list"
+               placeholder="Office, market, hospital" spellcheck="false">
+        <ul class="places" id="to-list" role="listbox" hidden></ul>
+      </div>
+      <button type="button" class="swap" id="swap" aria-label="Swap start and end">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3v13M6 16l-3-3M6 16l3-3M14 17V4M14 4l-3 3M14 4l3 3"/></svg>
+      </button>
+    </div>
+    <p class="route-note" id="route-note" role="status"></p>
+    <div class="options" id="options"></div>
+  </form>
+
+  <section class="jams" aria-label="Jams">
+    <div class="order">
+      <h3 id="order"></h3>
+      <label id="rare-label" hidden><input type="checkbox" id="rare"> Show one-off jams too</label>
+    </div>
+    <ul class="list" id="list"></ul>
+    <button class="more" id="more" hidden></button>
+  </section>
+
+  <footer>
+    <p>Jams are worked out from how slowly Delhi's buses move, so only roads with several buses are covered. Times are for buses; cars may be quicker. The vehicles drawn on the map are illustrations.</p>
+    <p>Bus positions: Delhi Transport Stack, Transport Department, GNCTD. Not an official product.
+      Roads and places: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>).
+      Routes: <a href="https://routing.openstreetmap.de/about.html">OSRM by FOSSGIS</a>, which receives the two points you choose and nothing else from this page.</p>
+  </footer>
+</div>
+
+<main class="map" id="map-area">
+  <div id="map"></div>
+  <canvas id="traffic" aria-hidden="true"></canvas>
+  <div class="legend" id="legend">
+    <p>Time to get through</p>
+    <div><i style="background:var(--jam-1)"></i>Under 2 minutes</div>
+    <div><i style="background:var(--jam-2)"></i>2 to 4 minutes</div>
+    <div><i style="background:var(--jam-3)"></i>Over 4 minutes</div>
+  </div>
+  <div class="pick" id="pick" hidden><span id="pick-text"></span><button type="button" id="pick-cancel">Cancel</button></div>
+  <div class="lens" id="lens" hidden>
+    <div class="glass" id="lens-map"></div>
+    <canvas id="lens-traffic" aria-hidden="true"></canvas>
+    <svg viewBox="0 0 280 280" aria-hidden="true">
+      <circle cx="110" cy="110" r="99" fill="none" stroke="#343635" stroke-width="16"/>
+      <path d="M38 138a77 77 0 0 0 64 48" fill="none" stroke="#fffdf2" stroke-opacity=".8" stroke-width="6" stroke-linecap="round"/>
+      <path d="M191 176l-15 15" stroke="#343635" stroke-width="15" stroke-linecap="round"/>
+      <path d="M204 204l52 52" stroke="#343635" stroke-width="28" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <article class="card" id="card" aria-label="Chosen jam" hidden></article>
+</main>
+
+<section class="day" id="day" aria-label="Time of day">
+  <div class="day-head">
+    <p id="day-title"></p>
+    <button id="play">Play the day</button>
+  </div>
+  <div class="scene" id="scene">
+    <div class="sky"><i class="orb" id="orb"></i><div class="towers" id="towers"></div></div>
+    <div class="road">
+      <div class="bus" id="bus">
+        <svg viewBox="0 0 104 38" aria-hidden="true">
+          <path d="M5 4h88q7 0 8.5 9l1.5 12v7H2V7q0-3 3-3z" fill="#005f58"/>
+          <path d="M2 25h101v3H2z" fill="#f4b97c"/>
+          <path d="M88 8h5q4 0 5 6l1.2 7H88z" fill="#bfe0e8"/>
+          <rect x="7" y="8" width="77" height="15" rx="2.5" fill="#242528"/>
+          <g class="wheel" style="transform-origin:22px 32px"><circle cx="22" cy="32" r="5.5" fill="#242528"/><path d="M22 28.5v7M18.5 32h7" stroke="#f9f7dc" stroke-width="1.5"/></g>
+          <g class="wheel" style="transform-origin:82px 32px"><circle cx="82" cy="32" r="5.5" fill="#242528"/><path d="M82 28.5v7M78.5 32h7" stroke="#f9f7dc" stroke-width="1.5"/></g>
+        </svg>
+        <b id="bus-time"></b>
+      </div>
+    </div>
+    <input type="range" id="time" min="0" max="23" step="1" aria-label="Time of day">
+  </div>
+  <div class="ticks" id="ticks" aria-hidden="true"></div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+        integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
