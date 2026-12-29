@@ -1,0 +1,92 @@
+name: Hourly traffic check
+
+on:
+  schedule:
+    # GitHub runs these late, or skips them, when it is busy. The second one is a
+    # spare: it stops straight away if this hour's check is already done.
+    - cron: "7,37 * * * *"
+  workflow_dispatch:        # the "Run workflow" button
+
+concurrency:
+  group: hourly-check
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write       # to save the results in this repository
+    outputs:
+      needed: ${{ steps.hour.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}   # the newest results, even if this run had to wait
+
+      - name: See if this hour still needs a check
+        id: hour
+        run: |
+          last=$(tail -n 1 output/checks.csv | cut -c 1-13)
+          now=$(TZ=Asia/Kolkata date "+%Y-%m-%d %H")
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$now" ]; then
+            echo "Already checked at $last:00 IST."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Watch Delhi's buses for 10 minutes
+        if: steps.hour.outputs.needed == 'true'
+        env:
+          DELHI_KEY: ${{ secrets.DELHI_KEY }}
+        run: python3 bus_jams.py
+
+      - name: Save the results
+        if: steps.hour.outputs.needed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add output/checks.csv output/history.csv
+          git commit --quiet -m "Check at $(tail -n 1 output/checks.csv | cut -d , -f 1) IST"
+          git pull --quiet --rebase
+          git push --quiet
+
+      - name: Save the road speeds
+        if: steps.hour.outputs.needed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          month=$(TZ=Asia/Kolkata date +%Y-%m)
+          gh release view "speeds-$month" > /dev/null 2>&1 ||
+            gh release create "speeds-$month" --title "Road speeds, $month" --notes-file CREDITS.txt
+          gh release upload "speeds-$month" output/speeds/*.csv.gz
+
+      - name: Prepare the map
+        if: steps.hour.outputs.needed == 'true'
+        run: |
+          mkdir -p site/output
+          cp map.html site/index.html
+          cp output/map_data.js site/output/
+          cp CREDITS.txt site/
+      - uses: actions/upload-pages-artifact@v5
+        if: steps.hour.outputs.needed == 'true'
+        with:
+          path: site
+
+  publish:
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

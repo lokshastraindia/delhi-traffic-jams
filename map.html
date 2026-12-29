@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delhi traffic bottlenecks</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400..800&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<style>
+:root {
+  color-scheme: light;
+  --sign: #00573f;            /* the green of Indian direction signs */
+  --paper: #fff;
+  --ink: #1b2420;
+  --ink-2: #5a6660;
+  --line: #dde3df;
+  --bar: #a9b4ae;
+  --jam-1: #f0846c;           /* under 2 minutes to get through */
+  --jam-2: #cf3330;           /* 2 to 4 minutes */
+  --jam-3: #6e0c1c;           /* over 4 minutes */
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template: "side map" 1fr "side time" auto / 368px 1fr;
+  font: 400 15px/1.4 Overpass, system-ui, sans-serif; color: var(--ink); background: var(--paper); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid #1f6feb; outline-offset: 2px; }
+
+.side { grid-area: side; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.sign { margin: 12px; padding: 16px 18px 14px; border-radius: 10px; background: var(--sign); color: #fff;
+  box-shadow: inset 0 0 0 3px var(--sign), inset 0 0 0 5px #fff; }
+.sign h1 { margin: 0; font-size: 15px; font-weight: 600; }
+.sign .when { margin: 2px 0 4px; font-size: 44px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+.sign p { margin: 0; text-wrap: pretty; }
+.order { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; padding: 4px 18px 10px;
+  color: var(--ink-2); font-size: 14px; border-bottom: 1px solid var(--line); }
+.order label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.order [hidden] { display: none; }
+.order input { margin: 0; accent-color: var(--sign); }
+
+.list { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.list button { display: grid; grid-template-columns: 6px 1fr auto; gap: 0 12px; width: 100%; padding: 10px 18px;
+  border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+.list button:hover { background: #f4f7f5; }
+.list button[aria-pressed=true] { background: #e6f0eb; }
+.list button:focus-visible { outline-offset: -3px; }
+.list .key { border-radius: 3px; }
+.list .estimate { opacity: .45; }
+.list strong { display: block; font-weight: 650; }
+.list small { display: block; color: var(--ink-2); font-size: 14px; }
+.list .cost { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.empty { padding: 20px 18px; color: var(--ink-2); }
+
+.map { grid-area: map; position: relative; isolation: isolate; min-height: 0; background: #f2f3f0; }
+#map { position: absolute; inset: 0; }
+.offline { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center; color: var(--ink-2); }
+.legend { position: absolute; z-index: 1; top: 12px; left: 12px; padding: 10px 14px; border-radius: 6px; background: rgba(255,255,255,.94);
+  border: 1px solid var(--line); font-size: 14px; pointer-events: none; }
+.legend p { margin: 0 0 4px; font-weight: 650; }
+.legend div { display: flex; align-items: center; gap: 8px; }
+.legend i { width: 20px; height: 6px; border-radius: 3px; flex: none; }
+.legend .note { margin: 6px 0 0; font-weight: 400; color: var(--ink-2); max-width: 21ch; }
+
+.time { grid-area: time; display: grid; grid-template-columns: auto 1fr; gap: 0 20px; align-items: end; padding: 12px 20px 12px 16px;
+  border-top: 1px solid var(--line); }
+.buttons { display: grid; gap: 6px; align-self: center; }
+.buttons button { padding: 7px 14px 5px; border: 1px solid var(--sign); border-radius: 6px; background: var(--paper); color: var(--sign);
+  font-weight: 600; white-space: nowrap; }
+.buttons button[aria-pressed=true] { background: var(--sign); color: #fff; }
+.strip h2 { margin: 0 0 4px; font-size: 14px; font-weight: 400; color: var(--ink-2); min-height: 20px; }
+.bars { position: relative; height: 62px; }
+.columns { display: grid; grid-template-columns: repeat(24, 1fr); height: 100%; align-items: end; border-bottom: 1px solid var(--bar); }
+.columns div { height: 100%; display: flex; align-items: end; justify-content: center; border-radius: 4px 4px 0 0; }
+.columns i { width: min(24px, calc(100% - 3px)); border-radius: 4px 4px 0 0; background: var(--bar); }
+.columns .hover { background: #eef2ef; }
+.columns .on { background: #dcebe4; }
+.columns .on i { background: var(--sign); }
+.bars input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.bars input::-webkit-slider-thumb { width: var(--hour, 20px); height: 62px; }
+.bars input::-moz-range-thumb { width: var(--hour, 20px); height: 62px; border: 0; }
+.bars:has(input:focus-visible) { outline: 3px solid #1f6feb; outline-offset: 3px; border-radius: 4px; }
+.ticks { display: grid; grid-template-columns: repeat(24, 1fr); font-size: 13px; color: var(--ink-2); padding-top: 4px; }
+.ticks span { width: 0; justify-self: center; display: flex; justify-content: center; white-space: nowrap; }
+
+.maplibregl-map { font: inherit; }
+.maplibregl-popup { z-index: 3; }
+.maplibregl-popup-content { padding: 14px 16px; border-radius: 8px; font-size: 14px; color: var(--ink); }
+.maplibregl-popup-close-button { font-size: 20px; padding: 2px 8px; }
+.pop h3 { margin: 0 20px 0 0; font-size: 16px; line-height: 1.25; }
+.pop p { margin: 2px 0 8px; }
+.pop .soft { color: var(--ink-2); }
+.pop a { color: var(--sign); font-weight: 600; }
+.day { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; height: 16px; margin: 8px 0 4px; }
+.day i { border-radius: 2px; box-shadow: inset 0 0 0 1px var(--line); }
+.day .clear { background: #e3e8e5; }
+
+@media (max-width: 800px) {
+  html, body { height: auto; }
+  body { grid-template: "sign" auto "map" 52vh "time" auto "list" auto / minmax(0, 1fr); }
+  .side { display: contents; }
+  .sign { grid-area: sign; margin: 8px; padding: 12px 16px 10px; }
+  .sign .when { font-size: 34px; }
+  .rows { grid-area: list; }
+  .legend { top: 8px; left: 8px; padding: 6px 10px; font-size: 13px; }
+  .list { overflow: visible; }
+  .time { grid-template-columns: 1fr; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .buttons { grid-template-columns: 1fr 1fr; justify-self: stretch; }
+  .order { padding-top: 12px; }
+  .ticks span:not(.six) { visibility: hidden; }
+}
+@media (min-width: 801px) { .rows { flex: 1; min-height: 0; display: flex; flex-direction: column; } }
+</style>
+</head>
+<body>
+<div class="side">
+  <header class="sign">
+    <h1>Delhi traffic bottlenecks</h1>
+    <div class="when" id="when"></div>
+    <p id="summary"></p>
+  </header>
+  <section class="rows" aria-label="Jams">
+    <div class="order">
+      <span id="order"></span>
+      <label id="rare-label" hidden><input type="checkbox" id="rare"> Show rare jams too</label>
+    </div>
+    <ul class="list" id="list"></ul>
+  </section>
+</div>
+
+<main class="map">
+  <div id="map"></div>
+  <div class="legend" id="legend">
+    <p>Time to get through</p>
+    <div><i style="background:var(--jam-1)"></i>Under 2 minutes</div>
+    <div><i style="background:var(--jam-2)"></i>2 to 4 minutes</div>
+    <div><i style="background:var(--jam-3)"></i>Over 4 minutes</div>
+    <p class="note" id="legend-note"></p>
+  </div>
+</main>
+
+<section class="time" aria-label="Time of day">
+  <div class="buttons">
+    <button id="latest">Latest check</button>
+    <button id="play">Play the day</button>
+  </div>
+  <div class="strip">
+    <h2 id="strip-title"></h2>
+    <div class="bars" id="bars">
+      <div class="columns" id="columns"></div>
+      <input type="range" id="hour" min="0" max="23" step="1" aria-label="Time of day">
+    </div>
+    <div class="ticks" id="ticks" aria-hidden="true"></div>
+  </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+        integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<script src="output/map_data.js"></script>
+<script>
+"use strict";
+const BORROW_HOURS = 2;      // an unchecked hour borrows from a checked one this close
+const REFRESH_MS = 300_000;  // how often to look for a new check
+const PLAY_MS = 1300;
+const JAM_COLOURS = ["#f0846c", "#cf3330", "#6e0c1c"];
+const GOING = {N: "north", NE: "north-east", E: "east", SE: "south-east", S: "south", SW: "south-west", W: "west", NW: "north-west"};
+
+const $ = id => document.getElementById(id);
+const make = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+};
+const plural = (n, word, words = word + "s") => `${n} ${n === 1 ? word : words}`;
+const hourName = h => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+const step = s => s.minutes < 2 ? 0 : s.minutes <= 4 ? 1 : 2;
+const place = s => [s.area, `going ${GOING[s.heading]}`].filter(Boolean).join(", ");
+// With three or more checks, a one-off jam doesn't count as a bottleneck.
+const isRegular = (s, h) => h.checks < 3 || (s.hits > 1 && s.hits / h.checks >= .3);
+const minutes = s => s.minutes < 1 ? "under 1 min" : `${s.minutes < 10 ? s.minutes : Math.round(s.minutes)} min`;
+
+let data = window.JAM_DATA || {checks: 0, days: 0, latest: null, hours: Array(24).fill(null)};
+let hour = null;             // null shows the latest check, 0 to 23 a time of day
+let chosen = null, popup = null, playing = null, map = null, mapReady = false;
+
+// ---------- what to show ----------
+
+function view() {
+  if (hour === null) {
+    if (!data.latest) return {spots: [], checks: 0};
+    return {spots: data.latest.spots, checks: 1, latest: true};
+  }
+  let from = hour;
+  for (let d = 1; !data.hours[from] && d <= BORROW_HOURS; d++)
+    from = [hour - d, hour + d].map(h => (h + 24) % 24).find(h => data.hours[h]) ?? hour;
+  const found = data.hours[from];
+  if (!found) return {spots: [], checks: 0};
+  const regular = found.spots.filter(s => isRegular(s, found));
+  return {...found, spots: $("rare").checked ? found.spots : regular,
+          canFilter: found.checks >= 3, from, estimate: from !== hour};
+}
+
+function dayLabel(date) {
+  const ymd = ms => new Date(ms).toLocaleDateString("en-CA", {timeZone: "Asia/Kolkata"});
+  if (date === ymd(Date.now())) return "today";
+  if (date === ymd(Date.now() - 864e5)) return "yesterday";
+  return "on " + new Date(date + "T00:00:00Z").toLocaleDateString("en-GB", {day: "numeric", month: "long", timeZone: "UTC"});
+}
+
+function signText(v) {
+  if (v.latest) {
+    const [date, clock] = data.latest.time.split(" "), h = +clock.slice(0, 2);
+    const buses = data.latest.buses ? ` ${data.latest.buses.toLocaleString("en-IN")} buses watched.` : "";
+    return [hourName(h).replace(" ", `:${clock.slice(3)} `),
+            `Latest check, ${dayLabel(date)}. ${plural(v.spots.length, "jam")} found.${buses}`];
+  }
+  if (hour === null) return ["No checks yet", "The map fills in after the first hourly check."];
+  if (!v.checks) return [hourName(hour), `Not checked yet. This fills in after the first ${hourName(hour)} check.`];
+  const from = `${plural(v.checks, "check")}${v.days > 1 ? ` over ${v.days} days` : " so far"}`;
+  if (v.estimate) return [hourName(hour), `Estimate. Not checked yet, so this shows ${hourName(v.from)} instead.`];
+  const kind = v.canFilter && !$("rare").checked ? "regular bottleneck" : "jammed spot";
+  return [hourName(hour), `${plural(v.spots.length, kind)}, from ${from}.`];
+}
+
+// ---------- drawing the page ----------
+
+function render() {
+  const v = view();
+  [$("when").textContent, $("summary").textContent] = signText(v);
+  $("latest").setAttribute("aria-pressed", hour === null);
+  $("rare-label").hidden = !v.canFilter;
+  $("order").textContent = !v.spots.length ? "" : v.checks > 1 ? "Jammed most and longest first" : "Slowest to get through first";
+  $("legend-note").textContent = [v.checks > 1 && "Bigger marks are jammed more often.",
+    v.estimate && "Faded marks are an estimate."].filter(Boolean).join(" ");
+  $("legend-note").hidden = !$("legend-note").textContent;
+  const open = v.spots.find(s => s.spot === chosen);
+  if (!open) choose(null);
+  else popup?.setLngLat([open.lng, open.lat]).setDOMContent(details(open));
+  drawList(v);
+  drawStrip();
+  drawMap(v);
+}
+
+function drawList(v) {
+  const rows = v.spots.map(s => {
+    const li = make("li"), b = make("button"), what = make("span"), cost = make("span", null, "cost");
+    const key = make("span", null, "key" + (v.estimate ? " estimate" : ""));
+    key.style.background = JAM_COLOURS[step(s)];
+    what.append(make("strong", s.road), make("small", place(s)));
+    if (v.checks > 1) what.append(make("small", `Jammed in ${s.hits} of ${v.checks} checks`));
+    if (s.station) what.append(make("small", "Near a bus station"));
+    cost.append(make("strong", minutes(s)), make("small", `${s.kmh} km/h`));
+    b.append(key, what, cost);
+    b.dataset.spot = s.spot;
+    b.setAttribute("aria-pressed", s.spot === chosen);
+    b.onclick = () => { stop(); choose(s, true); };
+    li.append(b);
+    return li;
+  });
+  if (!rows.length && v.checks) rows.push(make("li", v.canFilter ? "No spot is jammed regularly at this hour." : "No jams found in this check.", "empty"));
+  $("list").replaceChildren(...rows);
+}
+
+function drawStrip() {
+  const shown = hour ?? (data.latest ? +data.latest.time.slice(11, 13) : 12);
+  const most = Math.max(1, ...data.hours.map(h => h ? h.jams : 0));
+  $("columns").replaceChildren(...data.hours.map((h, i) => {
+    const column = make("div", null, i === shown ? "on" : "");
+    if (h) {
+      const bar = make("i");
+      bar.style.height = `${Math.max(3, h.jams / most * 100)}%`;
+      column.append(bar);
+    }
+    return column;
+  }));
+  $("hour").value = shown;
+  $("hour").setAttribute("aria-valuetext", stripText(shown));
+  $("strip-title").textContent = stripTitle();
+}
+
+const stripTitle = () => `Jams found at each hour. ${data.hours.filter(Boolean).length} of 24 hours checked so far.`;
+function stripText(h) {
+  const x = data.hours[h];
+  return x ? `${hourName(h)}: ${Math.round(x.jams)} jams a check, from ${plural(x.checks, "check")}` : `${hourName(h)}: not checked yet`;
+}
+
+// ---------- one spot ----------
+
+function hourRanges(hours) {
+  const parts = [];
+  for (const h of hours) {
+    const last = parts[parts.length - 1];
+    if (last && last[1] === h - 1) last[1] = h; else parts.push([h, h]);
+  }
+  const names = parts.map(([a, b]) => a === b ? hourName(a) : `${hourName(a)} to ${hourName(b)}`);
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+}
+
+function details(s) {
+  const box = make("div", null, "pop"), v = view();
+  box.append(make("h3", s.road), make("p", place(s), "soft"),
+    make("p", `Takes ${minutes(s)} to go ${s.metres} m, at ${s.kmh} km/h. ${plural(s.buses, "bus", "buses")} measured.`));
+  if (v.checks > 1) box.append(make("p", `Jammed in ${s.hits} of ${v.checks} checks at ${hourName(v.from)}.`));
+  if (s.station) box.append(make("p", "Near a bus station, so buses may be waiting rather than stuck."));
+  if (data.hours.filter(Boolean).length > 1) {
+    const strip = make("div", null, "day"), jammed = [];
+    strip.setAttribute("aria-hidden", "true");
+    data.hours.forEach((h, i) => {
+      const cell = make("i"), hit = h && h.spots.find(x => x.spot === s.spot);
+      if (h) cell.className = "clear";
+      if (hit && isRegular(hit, h)) { jammed.push(i); cell.style.background = JAM_COLOURS[step(hit)]; }
+      cell.title = `${hourName(i)}: ${!h ? "not checked yet" : hit ? `jammed in ${hit.hits} of ${plural(h.checks, "check")}` : "not jammed"}`;
+      strip.append(cell);
+    });
+    box.append(strip);
+    if (jammed.length) box.append(make("p", `Hours jammed: ${hourRanges(jammed)}.`, "soft"));
+  }
+  const link = make("a", "See live traffic in Google Maps");
+  link.href = `https://www.google.com/maps/@?api=1&map_action=map&center=${s.lat}%2C${s.lng}&zoom=17&layer=traffic`;
+  link.target = "_blank";
+  link.rel = "noopener";
+  const last = make("p");
+  last.append(link, make("br"), make("span", `GPS ${s.lat}, ${s.lng}`, "soft"));
+  last.style.marginBottom = 0;
+  box.append(last);
+  return box;
+}
+
+function choose(s, fly) {
+  chosen = s ? s.spot : null;
+  popup?.remove();
+  popup = null;
+  for (const b of $("list").querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", +b.dataset.spot === chosen);
+    if (+b.dataset.spot === chosen && !fly && innerWidth > 800) b.scrollIntoView({block: "nearest"});
+  }
+  if (!mapReady) return;
+  map.setFilter("jam-chosen", ["==", ["get", "spot"], chosen ?? -1]);
+  if (!s) return;
+  const mine = popup = new maplibregl.Popup({offset: 10, maxWidth: "310px", focusAfterOpen: false})
+    .setLngLat([s.lng, s.lat]).setDOMContent(details(s)).addTo(map);
+  mine.on("close", () => { if (popup === mine) choose(null); });
+  if (fly) {
+    if (innerWidth <= 800) $("map").scrollIntoView({block: "nearest"});
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    map.flyTo({center: [s.lng, s.lat], zoom: 15.3, offset: [0, 90], duration: calm ? 0 : 1200});
+  }
+}
+
+// ---------- the map ----------
+
+function shapes(v) {
+  const properties = s => ({spot: s.spot, step: step(s), share: s.hits / Math.max(1, v.checks), rank: s.hits * s.minutes});
+  const collect = geometry => ({type: "FeatureCollection", features: v.spots.map(s =>
+    ({type: "Feature", properties: properties(s), geometry: geometry(s)}))});
+  return {lines: collect(s => ({type: "LineString", coordinates: s.path})),
+          dots: collect(s => ({type: "Point", coordinates: [s.lng, s.lat]}))};
+}
+
+function drawMap(v) {
+  if (!mapReady) return;
+  const {lines, dots} = shapes(v);
+  map.getSource("lines").setData(lines);
+  map.getSource("dots").setData(dots);
+  const strength = v.estimate ? .4 : 1;
+  map.setPaintProperty("jam-lines", "line-opacity", ["interpolate", ["linear"], ["zoom"], 12, 0, 12.6, strength]);
+  map.setPaintProperty("jam-dots", "circle-opacity", ["interpolate", ["linear"], ["zoom"], 12.6, strength, 13.2, 0]);
+}
+
+function startMap() {
+  if (!window.maplibregl) {
+    $("map").append(make("div", "The map needs an internet connection. Connect, then reload this page.", "offline"));
+    $("legend").hidden = true;
+    return;
+  }
+  map = new maplibregl.Map({
+    container: "map", style: "https://tiles.openfreemap.org/styles/positron",
+    bounds: [[76.95, 28.45], [77.4, 28.8]], minZoom: 8, dragRotate: false, pitchWithRotate: false,
+    attributionControl: {compact: innerWidth <= 800, customAttribution:
+      'Bus positions: Delhi Transport Stack, Transport Department, GNCTD. Jams are calculated, not official.'},
+  });
+  map.touchZoomRotate.disableRotation();
+  map.addControl(new maplibregl.NavigationControl({showCompass: false}), "top-right");
+  map.on("load", () => {
+    const none = {type: "FeatureCollection", features: []};
+    map.addSource("lines", {type: "geojson", data: none});
+    map.addSource("dots", {type: "geojson", data: none});
+    map.addImage("jam-arrow", arrow());
+    const below = map.getStyle().layers.find(l => l.type === "symbol")?.id;   // keep road names readable
+    const colour = ["match", ["get", "step"], 0, JAM_COLOURS[0], 1, JAM_COLOURS[1], JAM_COLOURS[2]];
+    // India drives on the left, so each direction is drawn on its own left side.
+    const side = ["interpolate", ["linear"], ["zoom"], 12, -2, 17, -6];
+    const width = extra => ["interpolate", ["linear"], ["zoom"],
+      12, ["+", extra, 3, ["*", 3, ["get", "share"]]], 17, ["+", extra, 6, ["*", 8, ["get", "share"]]]];
+    const line = (id, paint, more = {}) => map.addLayer({id, type: "line", source: "lines", minzoom: 12,
+      layout: {"line-cap": "round", "line-join": "round", "line-sort-key": ["get", "rank"]}, paint: {"line-offset": side, ...paint}, ...more}, below);
+    line("jam-chosen", {"line-color": "#1b2420", "line-width": width(8)}, {filter: ["==", ["get", "spot"], -1]});
+    line("jam-casing", {"line-color": "#fff", "line-width": width(3)});
+    line("jam-lines", {"line-color": colour, "line-width": width(0)});
+    map.addLayer({id: "jam-arrows", type: "symbol", source: "lines", minzoom: 14.5,
+      layout: {"symbol-placement": "line", "symbol-spacing": 70, "icon-image": "jam-arrow", "icon-size": .5,
+        "icon-offset": [0, -9], "icon-allow-overlap": true, "icon-ignore-placement": true}});
+    map.addLayer({id: "jam-dots", type: "circle", source: "dots", maxzoom: 13.2,
+      layout: {"circle-sort-key": ["get", "rank"]},
+      paint: {"circle-color": colour, "circle-stroke-color": "#fff",
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 12.6, 1.5, 13.2, 0],
+        "circle-radius": ["interpolate", ["linear"], ["zoom"],
+          9, ["+", 1.5, ["*", 3, ["get", "share"]]], 12.5, ["+", 3, ["*", 5, ["get", "share"]]]]}});
+    mapReady = true;
+    render();
+    const waiting = view().spots.find(s => s.spot === chosen);   // picked while the map loaded
+    if (waiting) choose(waiting, true);
+  });
+
+  const near = point => {       // the closest jam within a fingertip
+    if (!mapReady) return null;
+    const {x, y} = point, layers = map.getZoom() < 12.6 ? ["jam-dots"] : ["jam-lines"];
+    for (const r of [2, 7, 14]) {
+      const [hit] = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], {layers});
+      if (hit) return view().spots.find(s => s.spot === hit.properties.spot);
+    }
+    return null;
+  };
+  map.on("click", e => { stop(); choose(near(e.point) ?? null); });
+  map.on("mousemove", e => {
+    const s = near(e.point);
+    map.getCanvas().style.cursor = s ? "pointer" : "";
+    map.getCanvas().title = s ? `${s.road}, ${place(s)}: ${minutes(s)}` : "";
+  });
+}
+
+function arrow() {
+  const c = Object.assign(document.createElement("canvas"), {width: 24, height: 24}), g = c.getContext("2d");
+  g.strokeStyle = "#fff"; g.lineWidth = 4; g.lineCap = g.lineJoin = "round";
+  g.beginPath(); g.moveTo(8, 5); g.lineTo(16, 12); g.lineTo(8, 19); g.stroke();
+  return g.getImageData(0, 0, 24, 24);
+}
+
+// ---------- controls ----------
+
+function stop() {
+  clearInterval(playing);
+  playing = null;
+  $("play").textContent = "Play the day";
+}
+
+function play() {
+  const next = () => {
+    const start = hour ?? +$("hour").value;
+    for (let i = 1; i <= 24; i++) {
+      hour = (start + i) % 24;
+      if (view().checks) break;                 // skip hours with nothing to show
+    }
+    render();
+  };
+  choose(null);
+  $("play").textContent = "Pause";
+  playing = setInterval(next, PLAY_MS);
+  next();
+}
+
+$("play").onclick = () => playing ? stop() : play();
+$("latest").onclick = () => { stop(); hour = null; render(); };
+$("hour").oninput = e => { stop(); hour = +e.target.value; render(); };
+$("hour").onclick = e => { if (hour === null) { stop(); hour = +e.target.value; render(); } };
+$("rare").onchange = render;
+
+const column = e => Math.min(23, Math.max(0, Math.floor((e.clientX - $("bars").getBoundingClientRect().left) / $("bars").clientWidth * 24)));
+$("bars").onpointermove = e => {
+  const h = column(e);
+  [...$("columns").children].forEach((c, i) => c.classList.toggle("hover", i === h));
+  $("strip-title").textContent = stripText(h);
+};
+$("bars").onpointerleave = () => {
+  for (const c of $("columns").children) c.classList.remove("hover");
+  $("strip-title").textContent = stripTitle();
+};
+new ResizeObserver(() => $("bars").style.setProperty("--hour", `${$("bars").clientWidth / 24}px`)).observe($("bars"));
+
+for (let h = 0; h < 24; h++) $("ticks").append(make("span", h % 3 ? "" : hourName(h), h % 6 ? "" : "six"));
+
+// Pick up each new check without a reload.
+setInterval(() => {
+  const script = make("script");
+  script.src = `output/map_data.js?${Date.now()}`;
+  script.onload = () => {
+    const fresh = window.JAM_DATA;
+    if (fresh.checks !== data.checks || fresh.latest?.time !== data.latest?.time) { data = fresh; render(); }
+    script.remove();
+  };
+  script.onerror = () => script.remove();
+  document.body.append(script);
+}, REFRESH_MS);
+
+startMap();
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "watch_minutes": 10,
+  "seconds_between_checks": 20,
+  "jam_speed_kmh": 8,
+  "min_buses": 3
+}

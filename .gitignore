@@ -1,0 +1,13 @@
+# The key must never be published.
+delhi_key.txt
+*key*.txt
+.env*
+
+# Only the results the online check builds on are kept here.
+output/*
+!output/checks.csv
+!output/history.csv
+
+site/
+__pycache__/
+.DS_Store

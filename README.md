@@ -1,0 +1,35 @@
+# Delhi traffic jams
+
+A map of where Delhi's traffic gets stuck at each hour of the day, worked out from the live positions of the city's buses.
+
+**Map: https://lokshastraindia.github.io/delhi-traffic-jams/**
+
+## How it works
+
+Once an hour, a [scheduled job](.github/workflows/hourly.yml) watches about 6,000 buses for 10 minutes. A stretch of road counts as jammed when at least 3 buses crawl along 150 m or more of it at 8 km/h or slower. The job then saves the jams and updates the map.
+
+It can only see roads that buses use. Buses waiting near a bus station can look like a jam, so those are marked. These are estimates, not official traffic data, and they haven't been checked against conditions on the ground.
+
+## Files
+
+| File | What it holds |
+|---|---|
+| `output/history.csv` | Every jam found, with its road, speed, length and GPS coordinates |
+| `output/checks.csv` | One line for each check |
+| [Releases](../../releases) | The speed measured on every piece of road, one file for each check |
+| `bus_jams.py` | Runs a check |
+| `bus_map.py`, `map.html` | Build and show the map |
+| `config.json` | Settings, such as the speed that counts as a jam |
+| `hourly.py` | Runs the check hourly on a Mac instead |
+
+Times are Indian Standard Time.
+
+## Run your own
+
+Get a free key from Delhi Transport Stack (delhi.transportstack.in) and save it as a repository secret named `DELHI_KEY`. In Settings → Pages, set the source to GitHub Actions. Then run "Hourly traffic check" from the Actions tab.
+
+## Credits
+
+- Bus positions: Delhi Transport Stack (delhi.transportstack.in), Transport Department, GNCTD. The jams are calculated from the bus positions; they are not an official product.
+- Roads and area names, including `roads.json`: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the Open Database License.
+- Map background: [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org).
