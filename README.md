@@ -1,6 +1,6 @@
 # Delhi traffic jams
 
-Made by Lok Shastra India. Shows where Delhi is jammed right now, on any past date since checks began, and at any hour of any day of the week, for the whole city or for your own route. It is worked out from the live positions of the city's buses.
+Made by Lokshastra India. Shows where Delhi is jammed right now, on any past date since checks began, and at any hour of any day of the week, for the whole city or for your own route. It is worked out from the live positions of the city's buses.
 
 **Website: https://lokshastraindia.github.io/delhi-traffic-jams/**
 
