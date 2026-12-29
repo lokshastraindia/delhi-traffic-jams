@@ -62,6 +62,13 @@ class MapTests(unittest.TestCase):
         self.assertEqual(evening["spots"][0]["spot"], morning["spots"][0]["spot"])
         self.assertIsNone(data["hours"][12])
 
+    def test_two_checks_in_one_hour_are_one_day(self):
+        rows = [row(f"2026-01-01 18:{minute}", 300) for minute in (17, 47)]
+        spot = build(rows)["hours"][18]["spots"][0]
+        self.assertEqual((spot["hits"], spot["days"]), (2, 1))
+        spot = build(rows + [row("2026-01-02 18:17", 300)])["hours"][18]["spots"][0]
+        self.assertEqual((spot["hits"], spot["days"]), (3, 2))
+
     def test_a_check_with_no_jams_still_counts(self):
         data = build([], [check("2026-01-01 03:10", 40)])
         self.assertEqual((data["hours"][3]["checks"], data["hours"][3]["spots"]), (1, []))

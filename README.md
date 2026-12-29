@@ -6,7 +6,7 @@ A map of where Delhi's traffic gets stuck at each hour of the day, worked out fr
 
 ## How it works
 
-Once an hour, a [scheduled job](.github/workflows/hourly.yml) watches about 6,000 buses for 10 minutes. A stretch of road counts as jammed when at least 3 buses crawl along 150 m or more of it at 8 km/h or slower. The job then saves the jams and updates the map.
+About every 30 minutes, a [scheduled job](.github/workflows/hourly.yml) watches about 6,000 buses for 10 minutes. A stretch of road counts as jammed when at least 3 buses crawl along 150 m or more of it at 8 km/h or slower. The job then saves the jams and updates the map.
 
 It can only see roads that buses use. Buses waiting near a bus station can look like a jam, so those are marked. These are estimates, not official traffic data, and they haven't been checked against conditions on the ground.
 
@@ -16,7 +16,7 @@ It can only see roads that buses use. Buses waiting near a bus station can look 
 |---|---|
 | `output/history.csv` | Every jam found, with its road, speed, length and GPS coordinates |
 | `output/checks.csv` | One line for each check |
-| [Releases](../../releases) | The speed measured on every piece of road, one file for each check |
+| [Releases](../../releases) | The speed measured on every piece of road, one file for each check, grouped by week |
 | `bus_jams.py` | Runs a check |
 | `bus_map.py`, `map.html` | Build and show the map |
 | `config.json` | Settings, such as the speed that counts as a jam |
@@ -26,7 +26,7 @@ Times are Indian Standard Time.
 
 ## Run your own
 
-Get a free key from Delhi Transport Stack (delhi.transportstack.in) and save it as a repository secret named `DELHI_KEY`. In Settings → Pages, set the source to GitHub Actions. Then run "Hourly traffic check" from the Actions tab.
+Get a free key from Delhi Transport Stack (delhi.transportstack.in) and save it as a repository secret named `DELHI_KEY`. In Settings → Pages, set the source to GitHub Actions. Then run "Traffic check" from the Actions tab.
 
 ## Credits
 

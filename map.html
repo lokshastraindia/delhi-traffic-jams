@@ -177,8 +177,10 @@ const plural = (n, word, words = word + "s") => `${n} ${n === 1 ? word : words}`
 const hourName = h => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
 const step = s => s.minutes < 2 ? 0 : s.minutes <= 4 ? 1 : 2;
 const place = s => [s.area, `going ${GOING[s.heading]}`].filter(Boolean).join(", ");
-// With three or more checks, a one-off jam doesn't count as a bottleneck.
-const isRegular = (s, h) => h.checks < 3 || (s.hits > 1 && s.hits / h.checks >= .3);
+// With three or more checks, a one-off jam doesn't count as a bottleneck. Two checks in
+// one hour can catch the same accident, so it must be jammed on two different days.
+const isRegular = (s, h) => h.checks < 3 ||
+  (s.hits > 1 && s.hits / h.checks >= .3 && (h.days < 2 || s.days > 1));
 const minutes = s => s.minutes < 1 ? "under 1 min" : `${s.minutes < 10 ? s.minutes : Math.round(s.minutes)} min`;
 
 let data = window.JAM_DATA || {checks: 0, days: 0, latest: null, hours: Array(24).fill(null)};
@@ -216,7 +218,7 @@ function signText(v) {
     return [hourName(h).replace(" ", `:${clock.slice(3)} `),
             `Latest check, ${dayLabel(date)}. ${plural(v.spots.length, "jam")} found.${buses}`];
   }
-  if (hour === null) return ["No checks yet", "The map fills in after the first hourly check."];
+  if (hour === null) return ["No checks yet", "The map fills in after the first check."];
   if (!v.checks) return [hourName(hour), `Not checked yet. This fills in after the first ${hourName(hour)} check.`];
   const from = `${plural(v.checks, "check")}${v.days > 1 ? ` over ${v.days} days` : " so far"}`;
   if (v.estimate) return [hourName(hour), `Estimate. Not checked yet, so this shows ${hourName(v.from)} instead.`];
@@ -302,7 +304,7 @@ function details(s) {
   const box = make("div", null, "pop"), v = view();
   box.append(make("h3", s.road), make("p", place(s), "soft"),
     make("p", `Takes ${minutes(s)} to go ${s.metres} m, at ${s.kmh} km/h. ${plural(s.buses, "bus", "buses")} measured.`));
-  if (v.checks > 1) box.append(make("p", `Jammed in ${s.hits} of ${v.checks} checks at ${hourName(v.from)}.`));
+  if (v.checks > 1) box.append(make("p", `Jammed in ${s.hits} of ${v.checks} checks at ${hourName(v.from)}${v.days > 1 ? `, on ${s.days} of ${v.days} days` : ""}.`));
   if (s.station) box.append(make("p", "Near a bus station, so buses may be waiting rather than stuck."));
   if (data.hours.filter(Boolean).length > 1) {
     const strip = make("div", null, "day"), jammed = [];

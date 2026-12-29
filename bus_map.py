@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Turn every hourly check so far into the data behind map.html.
+"""Turn every check so far into the data behind map.html.
 
 Reads output/history.csv and output/checks.csv, works out which spots are jammed
 at each hour of the day, and writes output/map_data.js.
-Runs by itself after each hourly check. To run it by hand: python3 bus_map.py
+Runs by itself after each check. To run it by hand: python3 bus_map.py
 """
 import csv
 import json
@@ -35,7 +35,7 @@ def read_checks(output):
     checks = {r["time_ist"]: {"buses": int(r["buses_seen"]), "jams": []}
               for r in read_csv(output / "checks.csv")}
     for r in read_csv(output / "history.csv"):
-        jam = {"road": r["road"], "area": r["area"], "heading": r["heading"],
+        jam = {"day": r["time_ist"][:10], "road": r["road"], "area": r["area"], "heading": r["heading"],
                "kmh": float(r["speed_kmh"]), "metres": int(r["length_m"]),
                "minutes": float(r["minutes_to_cross"]), "buses": int(r["buses"]),
                "station": r["near_bus_station"] == "yes"}
@@ -123,6 +123,7 @@ def describe(jams, roads):
             "minutes": round(median(j["minutes"] for j in jams), 1),
             "kmh": round(median(j["kmh"] for j in jams), 1), "metres": round(length),
             "buses": round(median(j["buses"] for j in jams)), "hits": len(jams),
+            "days": len({j["day"] for j in jams}),
             "lat": typical["middle"][0], "lng": typical["middle"][1],
             "path": trace(typical, roads)}
 
