@@ -80,10 +80,13 @@ function render() {
   history.replaceState(null, "", where ? `#${where}` : location.pathname);
 }
 
+const onlyRegular = () => view.checks >= 3 && !$("rare").checked;
+const countOf = jams => view.checks > 1 && !onlyRegular() ? data.typical(jams, view.checks) : jams.length;
+
 function drawAnswer() {
-  const route = onRoute(), n = view.listed.length, {check} = view;
-  const many = state.mode === "week" && view.checks >= 3 && !$("rare").checked;
-  const what = `${n || "No"} ${many ? "regular " : ""}${n === 1 ? "jam" : "jams"}`;
+  const route = onRoute(), {check} = view;
+  const regular = onlyRegular(), average = view.checks > 1 && !regular, n = countOf(view.listed);
+  const what = `${n && average ? "About " : ""}${n || "No"} ${regular ? "regular " : ""}${n === 1 ? "jam" : "jams"}`;
   let when = "", basis = "";
   const day = DAYS[state.day], hour = hourName(state.hour);
   if (!view.checks) {
@@ -467,7 +470,7 @@ function drawOptions() {
     b.type = "button";
     b.setAttribute("aria-pressed", i === state.picked);
     b.append(make("strong", o.via ? `Via ${o.via}` : `Route ${i + 1}`), make("strong", total >= .5 ? `${Math.round(total)} min in jams` : "Clear"),
-      make("small", `${o.km.toFixed(1)} km, ${Math.round(o.minutes)} min on empty roads, ${plural(jams.length, "jam")}`));
+      make("small", `${o.km.toFixed(1)} km, ${Math.round(o.minutes)} min on empty roads, ${plural(countOf(jams), "jam")}`));
     b.onclick = () => { state.picked = i; map.setRoute(state.options, i, state.ends); render(); };
     return b;
   });

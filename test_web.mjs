@@ -64,6 +64,12 @@ test("one-off jams are left out once there are three checks", () => {
   assert.deepEqual(data.usualJams({checks: 4, days: 2, spots: [[0, 2, 1, 5, 5]]}, false), []);
 });
 
+test("the headline is what one check typically finds, not every day added up", () => {
+  assert.equal(data.typical([{hits: 1}, {hits: 1}, {hits: 1}, {hits: 1}], 2), 2);
+  assert.equal(data.typical([{hits: 1}], 4), 1);
+  assert.equal(data.typical([], 2), 0);
+});
+
 test("a check lists its jams, leaving out any whose spot hasn't loaded", () => {
   const {jams} = data.fromCheck(data.loadedDay("2026-01-05")[0]);
   assert.deepEqual(jams.map(j => [j.road, j.going, j.minutes, j.station]), [["Road in Saket", "south", 5, true]]);

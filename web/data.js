@@ -115,6 +115,12 @@ export function usualJams(found, rare) {
   return shown.sort((a, b) => b.hits * b.minutes - a.hits * a.minutes);
 }
 
+/** How many jams a check typically finds. Adding up different days would count too many. */
+export function typical(jams, checks) {
+  const sum = jams.reduce((n, j) => n + j.hits / checks, 0);
+  return sum && Math.max(1, Math.round(sum));
+}
+
 /** A spot's record at one hour of the week: undefined if unchecked, 0 if clear, else minutes. */
 export function spotAt(id, day, hour) {
   const cell = week[day][hour];
