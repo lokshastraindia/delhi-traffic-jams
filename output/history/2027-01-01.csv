@@ -1,0 +1,3 @@
+﻿time_ist,road,area,heading,speed_kmh,length_m,minutes_to_cross,buses,lat,lng,start_lat,start_lng,end_lat,end_lng,near_bus_station,spot,path
+2027-01-01 00:02,Mahatma Gandhi Marg,Indraprastha Estate,S,5.7,478,5.0,3,28.62158,77.24809,28.62378,77.24757,28.61966,77.24897,no,1140,qqumDalnvMxXkG
+2027-01-01 00:02,Mahatma Gandhi Marg,Civil Lines,N,6.4,185,1.7,4,28.67497,77.23023,28.67413,77.23035,28.67577,77.22999,no,2019,ml_nDcakvMcDl@aDV
